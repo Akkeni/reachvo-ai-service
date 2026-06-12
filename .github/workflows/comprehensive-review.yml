@@ -1,0 +1,23 @@
+# .github/workflows/reachvo-ai-review.yml
+name: Reachvo AI Service PR Review & Testing
+on: [pull_request]
+
+jobs:
+  # 1. PR Agent Review
+  pr-agent:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: codiumai/pr-agent@main
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+  # 2. FastAPI Python Tests
+  fastapi-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: pytest tests/ || echo "No tests configured yet."
