@@ -4,13 +4,14 @@ import unipile
 from datetime import datetime, timezone
 from typing import Optional
 from .models import UnipilePost, PostInteraction, UnipileCreatorProfile
+import httpx
 
 # LinkedIn personal profile URL pattern.
 # Accounts for country-code subdomains: linkedin.com/in/x, in.linkedin.com/in/x,
 # fr.linkedin.com/in/x, uk.linkedin.com/in/x, etc.
 _LINKEDIN_PROFILE_RE = re.compile(
     r'^https?://'
-    r'(?:[a-z]{2}\.)?'        # optional 2-letter country-code subdomain (e.g. "fr.", "in.", "uk.")
+    r'(?:[a-z0-9\-]+\.)?'     # optional country-code or www subdomain (e.g. "www.", "fr.", "in.")
     r'linkedin\.com'
     r'/in/'
     r'[^/?#\s]+'              # profile slug (at least one non-separator character)
@@ -51,7 +52,7 @@ class UnipileClient:
         return " ".join(w.capitalize() for w in words)
 
     async def fetch_creator_posts(
-        self, linkedin_url: str, since_date: Optional[datetime] = None, limit: int = 90
+        self, linkedin_url: str, since_date: Optional[datetime] = None, limit: int = 90, profile: Optional[UnipileCreatorProfile] = None
     ) -> list[UnipilePost]:
         if not self._api_key or self._api_key == "":
             return []
@@ -61,8 +62,10 @@ class UnipileClient:
             return []
         
         try:
-            # Fetch profile first to resolve the correct Unipile Profile ID (e.g., ACoAAAD...)
-            profile = await self.fetch_creator_profile(linkedin_url)
+            # Fetch profile first to resolve the correct Unipile Profile ID (e.g., ACoAAAD...) if not pre-fetched
+            if profile is None:
+                profile = await self.fetch_creator_profile(linkedin_url)
+                
             if not profile or not profile.raw_metadata or 'id' not in profile.raw_metadata:
                 user_id = linkedin_url.rstrip("/").split("/in/")[-1].split("?")[0]
             else:
@@ -228,6 +231,7 @@ class UnipileClient:
         return sorted(interactions, key=lambda x: x.likes, reverse=True)
 
     async def fetch_creator_profile(self, linkedin_url: str) -> UnipileCreatorProfile:
+
         if not self._api_key or self._api_key == "":
             # No API key configured — return a minimal shell profile rather than mock data.
             # Real profiles are fetched via Unipile when a valid key is present.
@@ -246,6 +250,7 @@ class UnipileClient:
                     user_id=profile_slug,
                     account_id=account_id
                 )
+                print('response from fetch profile ', response)
                 # Convert response to dict to be safe against SDK model field mismatches
                 resp_dict = response.to_dict() if hasattr(response, "to_dict") else {}
                 if not resp_dict and isinstance(response, dict):
@@ -296,4 +301,82 @@ class UnipileClient:
                 )
             
             return UnipileCreatorProfile(linkedin_url=linkedin_url)
+
+
+    async def fetch_linkedin_profile_details(self, linkedin_url: str) -> dict:
+        """
+        Fetches the complete profile data from Unipile for the user who initiated the frontend api,
+        including fields like experience, education, skills, certifications, and languages.
+        """
+        if not self._api_key or self._api_key == "":
+            return {}
+
+        account_id = await self.get_linkedin_account_id()
+        if not account_id:
+            return {}
+
+        try:
+
+            profile_slug = linkedin_url.rstrip("/").split("/in/")[-1].split("?")[0]
+            headers = {
+                "X-API-KEY": self._api_key,
+                "Accept": "application/json"
+            }
+            params = [
+                ("with_sections", "linkedin_experience"),
+                ("with_sections", "linkedin_education"),
+                ("with_sections", "linkedin_languages"),
+                ("with_sections", "linkedin_skills"),
+                ("with_sections", "linkedin_certifications"),
+                ("with_sections", "linkedin_volunteer_experience"),
+                ("with_sections", "linkedin_projects"),
+            ]
+            
+            base = self._base_url
+            if base.endswith("/v2") or base.endswith("/v2/"):
+                if base.endswith("/v2/"):
+                    base = base[:-4]
+                else:
+                    base = base[:-3]
+            url = f"{base.rstrip('/')}/v2/{account_id}/users/{profile_slug}"
+            
+            async with httpx.AsyncClient() as client:
+                resp = await client.get(url, headers=headers, params=params)
+                if resp.status_code != 200:
+                    print(f"[unipile] Error response: {resp.status_code} - {resp.text}")
+                    return {}
+                resp_dict = resp.json()
+
+                # Extract provider-specific LinkedIn details (experience, education, skills, etc.)
+                specifics = resp_dict.get("specifics", {}) or {}
+                linkedin_data = specifics.get("linkedin", {}) if isinstance(specifics, dict) else {}
+                if not linkedin_data and isinstance(specifics, dict):
+                    linkedin_data = specifics # Fallback if specifics itself represents the LinkedIn object directly
+
+                return {
+                    "name": resp_dict.get("display_name") or resp_dict.get("name"),
+                    "headline": resp_dict.get("description") or resp_dict.get("headline"),
+                    "bio": resp_dict.get("bio") or resp_dict.get("summary"),
+                    "location": resp_dict.get("location"),
+                    "experience": linkedin_data.get("experience") or resp_dict.get("experience") or [],
+                    "education": linkedin_data.get("education") or resp_dict.get("education") or [],
+                    "skills": linkedin_data.get("skills") or resp_dict.get("skills") or [],
+                    "languages": linkedin_data.get("languages") or resp_dict.get("languages") or [],
+                    "certifications": linkedin_data.get("certifications") or resp_dict.get("certifications") or [],
+                    "projects": linkedin_data.get("projects") or resp_dict.get("projects") or [],
+                    "raw_metadata": resp_dict
+                }
+        except Exception as e:
+            print(f"[unipile] Error fetching linkedin profile details: {e}")
+            import traceback
+            traceback.print_exc()
+            return {}
+
+# Module-level singleton — initialized once at startup
+import os
+unipile_client = UnipileClient(
+    api_key=os.environ.get("UNIPILE_API_KEY", ""),
+    base_url=os.environ.get("UNIPILE_API_BASE_URL", "https://api.unipile.com")
+)
+
 

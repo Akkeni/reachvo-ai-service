@@ -31,18 +31,38 @@ class LLMGateway:
         return "{}"
     
     async def _call_gemini(self, system: str, user: str) -> str:
-        # Gemini 1.5 Pro via Google AI Studio API
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-pro:generateContent?key={self._api_key}"
+        # Gemini via Google Generative Language API v1beta (generateContent)
+        model = os.environ.get("LLM_GEMINI_MODEL", "gemini-2.5-flash")
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={self._api_key}"
         payload = {
-            "system_instruction": {"parts": [{"text": system}]},
-            "contents": [{"parts": [{"text": user}]}],
-            "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"}
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [{"text": user}]
+                }
+            ],
+            "systemInstruction": {
+                "parts": [{"text": system}]
+            },
+            "generationConfig": {
+                "temperature": 0.7,
+                "maxOutputTokens": 8192,
+                "responseMimeType": "application/json"
+            }
         }
-        async with httpx.AsyncClient(verify=True, timeout=30.0) as client:
+        async with httpx.AsyncClient(verify=True, timeout=60.0) as client:
             resp = await client.post(url, json=payload)
-            resp.raise_for_status()
+            if resp.status_code >= 400:
+                print(resp.text)
+                resp.raise_for_status()
             data = resp.json()
-            return data["candidates"][0]["content"]["parts"][0]["text"]
+            print(data)
+            candidate = data["candidates"][0]
+            if "content" in candidate and isinstance(candidate["content"], dict):
+                parts = candidate["content"].get("parts", [])
+                if parts and isinstance(parts[0], dict):
+                    return parts[0].get("text", "")
+            return ""
     
     async def _call_claude(self, system: str, user: str) -> str:
         # Anthropic Messages API

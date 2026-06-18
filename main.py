@@ -3,7 +3,8 @@ from fastapi.responses import JSONResponse
 import os
 from dotenv import load_dotenv
 
-load_dotenv()
+# Force reload uvicorn
+load_dotenv(override=True)
 
 from app.routers import ingestion, scoring, viral_finder, hook_generator, admin, interactions
 

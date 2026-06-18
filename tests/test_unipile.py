@@ -1,3 +1,4 @@
+# pyrefly: ignore [missing-import]
 import pytest
 import os
 from unittest.mock import MagicMock, patch, AsyncMock
@@ -59,6 +60,7 @@ def test_ingest_creator_posts_success(mock_users_api, mock_accounts_api, mock_po
     mock_accounts_response = MagicMock()
     mock_accounts_response.data = [MockAccountsResponse("acc_123", "LINKEDIN")]
     mock_acc_instance.get_accounts.return_value = mock_accounts_response
+    mock_acc_instance.list_accounts.return_value = mock_accounts_response
 
     # Mock Posts
     mock_posts_instance = MagicMock()

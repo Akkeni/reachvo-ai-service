@@ -24,6 +24,7 @@ class ViralFinderRequest(BaseModel):
     workspace_id: str = Field(..., min_length=1, max_length=100)
     linkedin_url: str = Field(..., max_length=500)
     limit: int = Field(default=10, ge=1, le=50)
+    creator_avg_rate: Optional[float] = None
 
 class PostInteraction(BaseModel):
     linkedin_url: str

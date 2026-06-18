@@ -1,34 +1,29 @@
 import os
 from fastapi import APIRouter, Depends, HTTPException
 from .dependencies import verify_internal_api_secret
-from ..integrations.unipile.models import IngestCreatorPostsRequest
-from ..integrations.unipile.client import UnipileClient
+from app.integrations.unipile.models import IngestCreatorPostsRequest
+from app.integrations.unipile.client import unipile_client
+from app.integrations.unipile.models import UnipilePost
 
 router = APIRouter(dependencies=[Depends(verify_internal_api_secret)])
 
-def get_unipile_client():
-    api_key = os.environ.get("UNIPILE_API_KEY", "")
-    base_url = os.environ.get("UNIPILE_API_BASE_URL", "https://api.unipile.com")
-    return UnipileClient(api_key=api_key, base_url=base_url)
-
 @router.post("/ingest/creator-posts")
 async def ingest_creator_posts(
-    request: IngestCreatorPostsRequest,
-    client: UnipileClient = Depends(get_unipile_client)
+    request: IngestCreatorPostsRequest
 ):
     """
     Fetches from Unipile (incremental since lastFetchedAt).
     Returns posts + updated avgEngagementRate.
     """
     try:
-        posts = await client.fetch_creator_posts(
+        posts = await unipile_client.fetch_creator_posts(
             linkedin_url=request.linkedin_url,
             since_date=request.since_date,
             limit=request.limit
         )
         
         # Enrich profile to get the latest engagement rate
-        profile = await client.fetch_creator_profile(request.linkedin_url)
+        profile = await unipile_client.fetch_creator_profile(request.linkedin_url)
         
         is_restricted = False
         if profile.raw_metadata and profile.raw_metadata.get("restricted"):
