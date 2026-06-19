@@ -21,7 +21,10 @@ def test_validate_llm_output_invalid_hook():
         "format_type": "contrarian",
         "key_takeaways": ["One", "Two"]
     }
-    assert validate_llm_output(invalid_payload) is False
+    assert validate_llm_output(invalid_payload) is True
+    assert len(invalid_payload["hook"]) == 280
+    assert invalid_payload["hook"].endswith("...")
+
 
 def test_validate_llm_output_invalid_format():
     invalid_payload = {

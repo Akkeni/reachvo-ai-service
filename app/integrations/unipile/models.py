@@ -20,6 +20,14 @@ class IngestCreatorPostsRequest(BaseModel):
     since_date: Optional[datetime] = None
     limit: int = Field(default=20, ge=1, le=90)  # Capped at 90
 
+class IngestCompetitorPostsRequest(BaseModel):
+    workspace_id: str = Field(..., min_length=1, max_length=100)
+    competitor_id: str = Field(..., min_length=1, max_length=100)
+    linkedin_url: str = Field(..., max_length=500)
+    since_date: Optional[datetime] = None
+    limit: int = Field(default=20, ge=1, le=90)
+
+
 class ViralFinderRequest(BaseModel):
     workspace_id: str = Field(..., min_length=1, max_length=100)
     linkedin_url: str = Field(..., max_length=500)

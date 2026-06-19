@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 from typing import Optional
 from .models import UnipilePost, PostInteraction, UnipileCreatorProfile
 import httpx
+import time
+import os
 
 # LinkedIn personal profile URL pattern.
 # Accounts for country-code subdomains: linkedin.com/in/x, in.linkedin.com/in/x,
@@ -42,6 +44,24 @@ class UnipileClient:
         self.configuration = unipile.Configuration()
         self.configuration.api_key["apiKey"] = api_key
         self.configuration.host = normalized_url
+        
+        # Rate Limiting
+        self._last_call_time = 0.0
+        self._rate_limit_lock = asyncio.Lock()
+
+    async def _rate_limit(self):
+
+        if "PYTEST_CURRENT_TEST" in os.environ:
+            self._last_call_time = time.time()
+            return
+        async with self._rate_limit_lock:
+            now = time.time()
+            elapsed = now - self._last_call_time
+            if elapsed < 60.0:
+                sleep_time = 60.0 - elapsed
+                print(f"[unipile] Rate limit: sleeping for {sleep_time:.2f} seconds before next API call")
+                await asyncio.sleep(sleep_time)
+            self._last_call_time = time.time()
 
     def slug_to_name(self, slug: str) -> str:
         import re
@@ -78,6 +98,7 @@ class UnipileClient:
                 posts_api = unipile.PostsApi(api_client)
                 
                 # Fetch posts from Unipile SDK
+                await self._rate_limit()
                 response = await asyncio.to_thread(
                     posts_api.get_posts_list,
                     user_id=user_id,
@@ -155,6 +176,7 @@ class UnipileClient:
         if not self._api_key or self._api_key == "":
             return "mock-account-id"
         try:
+            await self._rate_limit()
             with unipile.ApiClient(self.configuration) as api_client:
                 accounts_api = unipile.AccountsApi(api_client)
                 response = await asyncio.to_thread(accounts_api.list_accounts)
@@ -182,6 +204,7 @@ class UnipileClient:
                 posts_api = unipile.PostsApi(api_client)
                 
                 # 1. Fetch comments
+                await self._rate_limit()
                 comments_resp = await asyncio.to_thread(
                     posts_api.get_post_comments_list,
                     post_id=platform_post_id,
@@ -189,22 +212,34 @@ class UnipileClient:
                 )
                 data_comments = comments_resp.data if hasattr(comments_resp, "data") else []
                 for item in data_comments:
-                    member = getattr(item, "member", None)
-                    if member:
-                        profile_url = getattr(member, "public_profile_url", None)
+                    author = getattr(item, "author", None)
+                    if not author:
+                        author = getattr(item, "member", None)
+                    if author:
+                        profile_url = getattr(author, "profile_url", None) or getattr(author, "public_profile_url", None)
                         if profile_url:
+                            likes = getattr(item, "likes_count", 0) or 0
+                            if not likes:
+                                reactions_counter = getattr(item, "reactions_counter", None) or []
+                                for r in reactions_counter:
+                                    if hasattr(r, "count"):
+                                        likes += getattr(r, "count", 0) or 0
+                                    elif isinstance(r, dict):
+                                        likes += r.get("count", 0) or 0
+                            
                             interactions.append(
                                 PostInteraction(
                                     linkedin_url=profile_url,
-                                    author_name=getattr(member, "name", "Unknown") or "Unknown",
-                                    headline=getattr(member, "headline", None),
-                                    avatar_url=getattr(member, "profile_picture", None),
-                                    likes=getattr(item, "likes_count", 0) or 0,
+                                    author_name=getattr(author, "display_name", None) or getattr(author, "name", "Unknown") or "Unknown",
+                                    headline=getattr(author, "description", None) or getattr(author, "headline", None),
+                                    avatar_url=getattr(author, "public_picture_url", None) or getattr(author, "profile_picture", None),
+                                    likes=likes,
                                     interaction_type="comment"
                                 )
                             )
                 
                 # 2. Fetch reactions
+                await self._rate_limit()
                 reactions_resp = await asyncio.to_thread(
                     posts_api.get_post_reactions_list,
                     post_id=platform_post_id,
@@ -212,16 +247,18 @@ class UnipileClient:
                 )
                 data_reactions = reactions_resp.data if hasattr(reactions_resp, "data") else []
                 for item in data_reactions:
-                    member = getattr(item, "member", None)
-                    if member:
-                        profile_url = getattr(member, "public_profile_url", None)
+                    sender = getattr(item, "sender", None)
+                    if not sender:
+                        sender = getattr(item, "member", None)
+                    if sender:
+                        profile_url = getattr(sender, "profile_url", None) or getattr(sender, "public_profile_url", None)
                         if profile_url:
                             interactions.append(
                                 PostInteraction(
                                     linkedin_url=profile_url,
-                                    author_name=getattr(member, "name", "Unknown") or "Unknown",
-                                    headline=getattr(member, "headline", None),
-                                    avatar_url=getattr(member, "profile_picture", None),
+                                    author_name=getattr(sender, "display_name", None) or getattr(sender, "name", "Unknown") or "Unknown",
+                                    headline=getattr(sender, "description", None) or getattr(sender, "headline", None),
+                                    avatar_url=getattr(sender, "public_picture_url", None) or getattr(sender, "profile_picture", None),
                                     likes=0,
                                     interaction_type="repost"
                                 )
@@ -239,10 +276,13 @@ class UnipileClient:
 
         account_id = await self.get_linkedin_account_id()
         if not account_id:
-            return UnipileCreatorProfile(linkedin_url=linkedin_url)
+            if not self._api_key:
+                return UnipileCreatorProfile(linkedin_url=linkedin_url)
+            raise ValueError("No active LinkedIn account linked to Unipile")
 
         try:
             profile_slug = linkedin_url.rstrip("/").split("/in/")[-1].split("?")[0]
+            await self._rate_limit()
             with unipile.ApiClient(self.configuration) as api_client:
                 users_api = unipile.UsersApi(api_client)
                 response = await asyncio.to_thread(
@@ -250,7 +290,7 @@ class UnipileClient:
                     user_id=profile_slug,
                     account_id=account_id
                 )
-                print('response from fetch profile ', response)
+
                 # Convert response to dict to be safe against SDK model field mismatches
                 resp_dict = response.to_dict() if hasattr(response, "to_dict") else {}
                 if not resp_dict and isinstance(response, dict):
@@ -300,7 +340,7 @@ class UnipileClient:
                     raw_metadata=raw_metadata
                 )
             
-            return UnipileCreatorProfile(linkedin_url=linkedin_url)
+            raise e
 
 
     async def fetch_linkedin_profile_details(self, linkedin_url: str) -> dict:
@@ -341,6 +381,7 @@ class UnipileClient:
             url = f"{base.rstrip('/')}/v2/{account_id}/users/{profile_slug}"
             
             async with httpx.AsyncClient() as client:
+                await self._rate_limit()
                 resp = await client.get(url, headers=headers, params=params)
                 if resp.status_code != 200:
                     print(f"[unipile] Error response: {resp.status_code} - {resp.text}")
