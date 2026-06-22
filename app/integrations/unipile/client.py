@@ -7,6 +7,11 @@ from .models import UnipilePost, PostInteraction, UnipileCreatorProfile
 import httpx
 import time
 import os
+from contextvars import ContextVar
+
+# ContextVar to store request-specific Unipile Account ID overrides
+current_unipile_account_id: ContextVar[Optional[str]] = ContextVar("current_unipile_account_id", default=None)
+
 
 # LinkedIn personal profile URL pattern.
 # Accounts for country-code subdomains: linkedin.com/in/x, in.linkedin.com/in/x,
@@ -171,6 +176,11 @@ class UnipileClient:
 
 
     async def get_linkedin_account_id(self) -> Optional[str]:
+        # Check if request has set a specific Unipile account ID override
+        context_account_id = current_unipile_account_id.get()
+        if context_account_id:
+            return context_account_id
+
         if hasattr(self, "_cached_account_id") and self._cached_account_id:
             return self._cached_account_id
         if not self._api_key or self._api_key == "":
