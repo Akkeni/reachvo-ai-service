@@ -62,8 +62,8 @@ class UnipileClient:
         async with self._rate_limit_lock:
             now = time.time()
             elapsed = now - self._last_call_time
-            if elapsed < 60.0:
-                sleep_time = 60.0 - elapsed
+            if elapsed < 2.0:
+                sleep_time = 2.0 - elapsed
                 print(f"[unipile] Rate limit: sleeping for {sleep_time:.2f} seconds before next API call")
                 await asyncio.sleep(sleep_time)
             self._last_call_time = time.time()
@@ -186,7 +186,6 @@ class UnipileClient:
         if not self._api_key or self._api_key == "":
             return "mock-account-id"
         try:
-            await self._rate_limit()
             with unipile.ApiClient(self.configuration) as api_client:
                 accounts_api = unipile.AccountsApi(api_client)
                 response = await asyncio.to_thread(accounts_api.list_accounts)
