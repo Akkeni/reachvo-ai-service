@@ -7,7 +7,7 @@ from dotenv import load_dotenv
 load_dotenv(override=True)
 
 from app.integrations.unipile.client import current_unipile_account_id
-from app.routers import ingestion, scoring, viral_finder, hook_generator, admin, interactions, warmup
+from app.routers import ingestion, scoring, viral_finder, hook_generator, admin, interactions, warmup, sentiment
 
 app = FastAPI(
     title="Reachvo AI Gateway",
@@ -37,6 +37,7 @@ app.include_router(hook_generator.router, prefix="/internal")
 app.include_router(admin.router, prefix="/internal")
 app.include_router(interactions.router, prefix="/internal")
 app.include_router(warmup.router, prefix="/internal")
+app.include_router(sentiment.router, prefix="/internal")
 
 @app.get("/health")
 def health_check():
